@@ -2,7 +2,7 @@
 
 ## Versioning
 
-CalVer via `d:\novolis\novolis-pdf\build\version.json` (`2026.1.*`). Packable projects share the repo stamp.
+CalVer via `d:\novolis\novolis-pdf\build\version.json` (`2027.0.*`). Packable projects share the repo stamp.
 
 ## Publish path
 
