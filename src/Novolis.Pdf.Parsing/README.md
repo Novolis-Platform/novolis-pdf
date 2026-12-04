@@ -14,7 +14,7 @@ Ground-up PDF syntax: cross-reference, indirect objects, streams, and typed view
 dotnet add package Novolis.Pdf.Parsing
 ```
 
-Requires .NET 10 (`net10.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
+Requires .NET 11 (`net11.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
 
 ## Quick start
 

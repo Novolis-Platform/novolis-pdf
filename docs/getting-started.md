@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- .NET 10 (`net10.0`)
+- .NET 11 (`net11.0`)
 - NuGet sources: **nuget.org** + **GitHub Packages** (`https://nuget.pkg.github.com/Novolis-Platform/index.json`)
 - Local multi-repo work: ProjectReference mode via `-p:NovolisUseProjectReferences=true` (see [platform-project-ref-mode](https://github.com/Novolis-Platform/novolis-governance/blob/main/docs/platform-project-ref-mode.md))
 

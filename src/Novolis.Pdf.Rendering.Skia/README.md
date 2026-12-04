@@ -14,7 +14,7 @@ SkiaSharp raster adapter for a parsed page. Callers in MAUI or a console host ta
 dotnet add package Novolis.Pdf.Rendering.Skia
 ```
 
-Requires .NET 10 (`net10.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
+Requires .NET 11 (`net11.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
 
 ## Quick start
 

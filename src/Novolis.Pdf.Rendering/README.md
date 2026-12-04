@@ -14,7 +14,7 @@ Host-neutral page graphics: content-stream plans, a per-page plan cache, and vie
 dotnet add package Novolis.Pdf.Rendering
 ```
 
-Requires .NET 10 (`net10.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
+Requires .NET 11 (`net11.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
 
 ## Quick start
 

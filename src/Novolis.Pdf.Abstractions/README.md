@@ -14,7 +14,7 @@ UI-neutral contracts and records for reading a PDF: sources, diagnostics, page m
 dotnet add package Novolis.Pdf.Abstractions
 ```
 
-Requires .NET 10 (`net10.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
+Requires .NET 11 (`net11.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
 
 ## Quick start
 

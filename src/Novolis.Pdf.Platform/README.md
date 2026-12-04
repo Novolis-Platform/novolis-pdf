@@ -14,7 +14,7 @@ Platform-neutral activation inbox and user-data paths for a PDF host. No MAUI, W
 dotnet add package Novolis.Pdf.Platform
 ```
 
-Requires .NET 10 (`net10.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
+Requires .NET 11 (`net11.0`). Restore from nuget.org + GitHub Packages (`https://nuget.pkg.github.com/Novolis-Platform/index.json`).
 
 ## Quick start
 
