@@ -49,7 +49,7 @@ public static class PdfParser
 
         var diagnostics = new List<PdfDiagnosticEntry>();
         var objects = new Dictionary<int, PdfIndirectObject>();
-        var objectOffsets = ReadObjectOffsetsFromXref(data, limits, diagnostics, out var xrefTrailer);
+        var objectOffsets = PdfParserXref.ReadObjectOffsetsFromXref(data, limits, diagnostics, out var xrefTrailer);
         var trailer = xrefTrailer ?? ReadTrailer(data, limits, diagnostics);
         if (objectOffsets.Count == 0)
         {
@@ -935,7 +935,4 @@ public static class PdfParser
 
     private static bool IsWhitespace(byte value) =>
         value is 0 or 9 or 10 or 12 or 13 or 32;
-
-    [GeneratedRegex(@"(?m)(?<!\d)(\d+)\s+(\d+)\s+obj\b", RegexOptions.CultureInvariant)]
-    private static partial Regex ObjectHeader();
 }
