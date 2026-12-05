@@ -74,322 +74,31 @@ public static class PdfContentStreamInterpreter
         int formDepth)
     {
         var reader = new ContentReader(bytes, limits.MaximumNestingDepth);
-        var operands = new List<PdfObject>();
-        var path = new List<PdfPoint>();
-        var closed = false;
-        var ctm = initialCtm;
-        var textMatrix = PdfMatrix.Identity;
-        var fontSize = 12d;
-        var fontName = (string?)null;
-        var fillColor = PdfColor.Black;
-        var strokeColor = PdfColor.Black;
-        var strokeWidth = 1d;
-        var textLineMatrix = PdfMatrix.Identity;
-        var leading = 0d;
-        var graphicsStack = new Stack<GraphicsState>();
+        var session = new InterpretSession
+        {
+            Reader = reader,
+            PageIndex = pageIndex,
+            Commands = commands,
+            Diagnostics = diagnostics,
+            Limits = limits,
+            Document = document,
+            Resources = resources,
+            FormDepth = formDepth,
+            Ctm = initialCtm,
+            TextMatrix = PdfMatrix.Identity,
+            TextLineMatrix = PdfMatrix.Identity,
+        };
 
         while (reader.TryRead(out var value, out var operation))
         {
             if (value is not null)
             {
-                operands.Add(value);
+                session.Operands.Add(value);
                 continue;
             }
 
-            switch (operation)
-            {
-                case "q":
-                    graphicsStack.Push(new GraphicsState(ctm, fillColor, strokeColor, strokeWidth));
-                    commands.Add(new PdfSaveStateCommand());
-                    operands.Clear();
-                    break;
-                case "Q" when graphicsStack.TryPop(out var savedState):
-                    ctm = savedState.Ctm;
-                    fillColor = savedState.FillColor;
-                    strokeColor = savedState.StrokeColor;
-                    strokeWidth = savedState.StrokeWidth;
-                    commands.Add(new PdfRestoreStateCommand());
-                    operands.Clear();
-                    break;
-                case "cm" when TryNumbers(operands, 6, out var matrixValues):
-                    ctm = ctm.Multiply(new PdfMatrix(
-                        matrixValues[0],
-                        matrixValues[1],
-                        matrixValues[2],
-                        matrixValues[3],
-                        matrixValues[4],
-                        matrixValues[5]));
-                    operands.Clear();
-                    break;
-                case "m" when TryNumbers(operands, 2, out var move):
-                    path.Add(ctm.Transform(new PdfPoint(move[0], move[1])));
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "l" when TryNumbers(operands, 2, out var line):
-                    path.Add(ctm.Transform(new PdfPoint(line[0], line[1])));
-                    operands.Clear();
-                    break;
-                case "c":
-                    if (TryNumbers(operands, 6, out var curve))
-                        AddCubicBezier(path, ctm, curve[0], curve[1], curve[2], curve[3], curve[4], curve[5]);
-                    operands.Clear();
-                    break;
-                case "v":
-                    if (path.Count > 0 && TryNumbers(operands, 4, out var firstCurve))
-                    {
-                        AddCubicBezier(
-                            path,
-                            CurrentPoint(path),
-                            CurrentPoint(path),
-                            ctm.Transform(new PdfPoint(firstCurve[0], firstCurve[1])),
-                            ctm.Transform(new PdfPoint(firstCurve[2], firstCurve[3])));
-                    }
-                    operands.Clear();
-                    break;
-                case "y":
-                    if (TryNumbers(operands, 4, out var secondCurve))
-                    {
-                        AddCubicBezier(
-                            path,
-                            ctm,
-                            secondCurve[0],
-                            secondCurve[1],
-                            secondCurve[2],
-                            secondCurve[3],
-                            secondCurve[2],
-                            secondCurve[3]);
-                    }
-                    operands.Clear();
-                    break;
-                case "re" when TryNumbers(operands, 4, out var rectangle):
-                    AddRectangle(path, ctm, rectangle);
-                    closed = true;
-                    operands.Clear();
-                    break;
-                case "h":
-                    closed = true;
-                    operands.Clear();
-                    break;
-                case "W":
-                case "W*":
-                    if (path.Count >= 3)
-                        commands.Add(new PdfClipCommand(path.ToArray(), operation == "W*"));
-                    path.Clear();
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "n":
-                    path.Clear();
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "S":
-                case "s":
-                    EmitPath(commands, path, closed, fill: false, stroke: true, strokeWidth, fillColor, strokeColor);
-                    path.Clear();
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "f":
-                case "F":
-                case "f*":
-                    EmitPath(commands, path, closed, fill: true, stroke: false, strokeWidth, fillColor, strokeColor);
-                    path.Clear();
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "B":
-                case "b":
-                case "B*":
-                case "b*":
-                    EmitPath(commands, path, closed, fill: true, stroke: true, strokeWidth, fillColor, strokeColor);
-                    path.Clear();
-                    closed = false;
-                    operands.Clear();
-                    break;
-                case "w" when TryNumbers(operands, 1, out var width):
-                    strokeWidth = System.Math.Max(0.1, width[0]);
-                    operands.Clear();
-                    break;
-                case "rg" when TryNumbers(operands, 3, out var fill):
-                    fillColor = new PdfColor(fill[0], fill[1], fill[2]);
-                    operands.Clear();
-                    break;
-                case "RG" when TryNumbers(operands, 3, out var stroke):
-                    strokeColor = new PdfColor(stroke[0], stroke[1], stroke[2]);
-                    operands.Clear();
-                    break;
-                case "g" when TryNumbers(operands, 1, out var gray):
-                    fillColor = new PdfColor(gray[0], gray[0], gray[0]);
-                    operands.Clear();
-                    break;
-                case "G" when TryNumbers(operands, 1, out var grayStroke):
-                    strokeColor = new PdfColor(grayStroke[0], grayStroke[0], grayStroke[0]);
-                    operands.Clear();
-                    break;
-                case "k" when TryNumbers(operands, 4, out var fillCmyk):
-                    fillColor = Cmyk(fillCmyk);
-                    operands.Clear();
-                    break;
-                case "K" when TryNumbers(operands, 4, out var strokeCmyk):
-                    strokeColor = Cmyk(strokeCmyk);
-                    operands.Clear();
-                    break;
-                case "gs":
-                    // External graphics states affect opacity, line caps, and
-                    // other paint details that this backend does not model.
-                    operands.Clear();
-                    break;
-                case "BMC":
-                case "BDC":
-                case "EMC":
-                case "DP":
-                    // Marked content carries accessibility and extraction
-                    // metadata, not drawing commands.
-                    operands.Clear();
-                    break;
-                case "BT":
-                    textMatrix = PdfMatrix.Identity;
-                    textLineMatrix = PdfMatrix.Identity;
-                    leading = 0;
-                    operands.Clear();
-                    break;
-                case "ET":
-                    operands.Clear();
-                    break;
-                case "Tf" when TryNumbers(operands, 1, out var typeSize):
-                    fontSize = System.Math.Max(1, typeSize[0]);
-                    if (operands.FirstOrDefault() is PdfNameObject name)
-                        fontName = name.Value;
-                    operands.Clear();
-                    break;
-                case "Tm" when TryNumbers(operands, 6, out var textTransform):
-                    textMatrix = new PdfMatrix(
-                        textTransform[0],
-                        textTransform[1],
-                        textTransform[2],
-                        textTransform[3],
-                        textTransform[4],
-                        textTransform[5]);
-                    textLineMatrix = textMatrix;
-                    operands.Clear();
-                    break;
-                case "Td" or "TD" when TryNumbers(operands, 2, out var textDelta):
-                    if (operation == "TD")
-                        leading = -textDelta[1];
-                    textLineMatrix = textLineMatrix.Multiply(
-                        new PdfMatrix(1, 0, 0, 1, textDelta[0], textDelta[1]));
-                    textMatrix = textLineMatrix;
-                    operands.Clear();
-                    break;
-                case "T*" :
-                    textLineMatrix = textLineMatrix.Multiply(new PdfMatrix(1, 0, 0, 1, 0, -leading));
-                    textMatrix = textLineMatrix;
-                    operands.Clear();
-                    break;
-                case "Tj" or "'":
-                    if (operation == "'")
-                    {
-                        textLineMatrix = textLineMatrix.Multiply(
-                            new PdfMatrix(1, 0, 0, 1, 0, -leading));
-                        textMatrix = textLineMatrix;
-                    }
-                    if (operands.LastOrDefault() is PdfStringObject text)
-                    {
-                        EmitText(commands, ctm, textMatrix, text, fontSize, fillColor, fontName);
-                        textMatrix = AdvanceEncoded(
-                            textMatrix,
-                            text.Bytes,
-                            fontSize,
-                            ResolveFont(document, resources, fontName));
-                    }
-                    operands.Clear();
-                    break;
-                case "TJ":
-                    if (operands.LastOrDefault() is PdfArrayObject textArray)
-                    {
-                        var font = ResolveFont(document, resources, fontName);
-                        foreach (var item in textArray.Items)
-                        {
-                            if (item is PdfStringObject fragment)
-                            {
-                                EmitText(commands, ctm, textMatrix, fragment, fontSize, fillColor, fontName);
-                                textMatrix = AdvanceEncoded(
-                                    textMatrix,
-                                    fragment.Bytes,
-                                    fontSize,
-                                    font);
-                            }
-                            else if (item is PdfNumberObject adjust)
-                            {
-                                textMatrix = textMatrix.Multiply(
-                                    new PdfMatrix(1, 0, 0, 1, -adjust.Value / 1000d * fontSize, 0));
-                            }
-                        }
-                    }
-                    operands.Clear();
-                    break;
-                case "Do":
-                    if (operands.LastOrDefault() is PdfNameObject xobjectName
-                        && InvokeXObject(
-                            xobjectName.Value,
-                            document,
-                            resources,
-                            ctm,
-                            pageIndex,
-                            commands,
-                            diagnostics,
-                            limits,
-                            formDepth))
-                    {
-                        operands.Clear();
-                        break;
-                    }
-
-                    diagnostics.Add(new PdfDiagnosticEntry(
-                        PdfDiagnosticSeverity.Information,
-                        "PDF031",
-                        "An image/form XObject was skipped by the first raster backend.",
-                        PageIndex: pageIndex));
-                    operands.Clear();
-                    break;
-                case "BI":
-                    if (reader.TryReadInlineImage(out var inlineDictionary, out var inlineBytes))
-                    {
-                        var inlineStream = new PdfStreamObject(
-                            NormalizeInlineImageDictionary(inlineDictionary),
-                            inlineBytes);
-                        if (TryCreateImage(
-                                document,
-                                inlineStream,
-                                ctm,
-                                pageIndex,
-                                limits,
-                                out var inlineImage,
-                                out var inlineDiagnostic))
-                        {
-                            commands.Add(inlineImage!);
-                        }
-
-                        if (inlineDiagnostic is not null)
-                            diagnostics.Add(inlineDiagnostic);
-                    }
-                    operands.Clear();
-                    break;
-                default:
-                    if (operation is not null
-                        && operation is not "Do")
-                    {
-                        diagnostics.Add(new PdfDiagnosticEntry(
-                            PdfDiagnosticSeverity.Information,
-                            "PDF032",
-                            $"Unsupported content operator '{operation}'.",
-                            PageIndex: pageIndex));
-                    }
-                    operands.Clear();
-                    break;
-            }
+            TryApplyOperator(session, operation);
+            session.Operands.Clear();
         }
     }
 
@@ -936,6 +645,496 @@ public static class PdfContentStreamInterpreter
         if (values.Length != count)
             return false;
         numbers = values.Select(static value => value.Value).ToArray();
+        return true;
+    }
+
+
+        private sealed class InterpretSession
+    {
+        public required ContentReader Reader { get; init; }
+        public required int PageIndex { get; init; }
+        public required ICollection<PdfDrawCommand> Commands { get; init; }
+        public required ICollection<PdfDiagnosticEntry> Diagnostics { get; init; }
+        public required PdfLimits Limits { get; init; }
+        public required PdfParsedDocument Document { get; init; }
+        public required PdfDictionaryObject? Resources { get; init; }
+        public required int FormDepth { get; init; }
+
+        public List<PdfObject> Operands { get; } = [];
+        public List<PdfPoint> Path { get; } = [];
+        public bool PathClosed { get; set; }
+        public PdfMatrix Ctm { get; set; }
+        public PdfMatrix TextMatrix { get; set; }
+        public PdfMatrix TextLineMatrix { get; set; }
+        public double FontSize { get; set; } = 12d;
+        public string? FontName { get; set; }
+        public PdfColor FillColor { get; set; } = PdfColor.Black;
+        public PdfColor StrokeColor { get; set; } = PdfColor.Black;
+        public double StrokeWidth { get; set; } = 1d;
+        public double Leading { get; set; }
+        public Stack<GraphicsState> GraphicsStack { get; } = new();
+    }
+
+    private static bool TryApplyOperator(InterpretSession session, string? operation)
+    {
+        if (TryApplyStackOperator(session, operation))
+            return true;
+        if (TryApplyMatrixOperator(session, operation))
+            return true;
+        if (TryApplyPathConstructionOperator(session, operation))
+            return true;
+        if (TryApplyPathClipOperator(session, operation))
+            return true;
+        if (TryApplyPathPaintOperator(session, operation))
+            return true;
+        if (TryApplyStrokeAndColorOperator(session, operation))
+            return true;
+        if (TryApplyMarkedContentOperator(session, operation))
+            return true;
+        if (TryApplyTextOperator(session, operation))
+            return true;
+        if (TryApplyImageOperator(session, operation))
+            return true;
+        return TryApplyUnsupportedOperator(session, operation);
+    }
+
+    private static bool TryApplyStackOperator(InterpretSession session, string? operation)
+    {
+        switch (operation)
+        {
+            case "q":
+                session.GraphicsStack.Push(
+                    new GraphicsState(session.Ctm, session.FillColor, session.StrokeColor, session.StrokeWidth));
+                session.Commands.Add(new PdfSaveStateCommand());
+                return true;
+            case "Q" when session.GraphicsStack.TryPop(out var savedState):
+                session.Ctm = savedState.Ctm;
+                session.FillColor = savedState.FillColor;
+                session.StrokeColor = savedState.StrokeColor;
+                session.StrokeWidth = savedState.StrokeWidth;
+                session.Commands.Add(new PdfRestoreStateCommand());
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryApplyMatrixOperator(InterpretSession session, string? operation)
+    {
+        if (operation != "cm" || !TryNumbers(session.Operands, 6, out var matrixValues))
+            return false;
+
+        session.Ctm = session.Ctm.Multiply(new PdfMatrix(
+            matrixValues[0],
+            matrixValues[1],
+            matrixValues[2],
+            matrixValues[3],
+            matrixValues[4],
+            matrixValues[5]));
+        return true;
+    }
+
+    private static bool TryApplyPathConstructionOperator(InterpretSession session, string? operation) =>
+        operation switch
+        {
+            "m" => TryApplyPathMove(session),
+            "l" => TryApplyPathLine(session),
+            "c" => TryApplyPathCubic(session),
+            "v" => TryApplyPathVCurve(session),
+            "y" => TryApplyPathYCurve(session),
+            "re" => TryApplyPathRectangle(session),
+            "h" => ApplyPathClose(session),
+            _ => false,
+        };
+
+    private static bool TryApplyPathMove(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 2, out var move))
+            return false;
+        session.Path.Add(session.Ctm.Transform(new PdfPoint(move[0], move[1])));
+        session.PathClosed = false;
+        return true;
+    }
+
+    private static bool TryApplyPathLine(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 2, out var line))
+            return false;
+        session.Path.Add(session.Ctm.Transform(new PdfPoint(line[0], line[1])));
+        return true;
+    }
+
+    private static bool TryApplyPathCubic(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 6, out var curve))
+            return false;
+        AddCubicBezier(session.Path, session.Ctm, curve[0], curve[1], curve[2], curve[3], curve[4], curve[5]);
+        return true;
+    }
+
+    private static bool TryApplyPathVCurve(InterpretSession session)
+    {
+        if (session.Path.Count == 0 || !TryNumbers(session.Operands, 4, out var firstCurve))
+            return false;
+        AddCubicBezier(
+            session.Path,
+            CurrentPoint(session.Path),
+            CurrentPoint(session.Path),
+            session.Ctm.Transform(new PdfPoint(firstCurve[0], firstCurve[1])),
+            session.Ctm.Transform(new PdfPoint(firstCurve[2], firstCurve[3])));
+        return true;
+    }
+
+    private static bool TryApplyPathYCurve(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 4, out var secondCurve))
+            return false;
+        AddCubicBezier(
+            session.Path,
+            session.Ctm,
+            secondCurve[0],
+            secondCurve[1],
+            secondCurve[2],
+            secondCurve[3],
+            secondCurve[2],
+            secondCurve[3]);
+        return true;
+    }
+
+    private static bool TryApplyPathRectangle(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 4, out var rectangle))
+            return false;
+        AddRectangle(session.Path, session.Ctm, rectangle);
+        session.PathClosed = true;
+        return true;
+    }
+
+    private static bool ApplyPathClose(InterpretSession session)
+    {
+        session.PathClosed = true;
+        return true;
+    }
+
+    private static bool TryApplyPathClipOperator(InterpretSession session, string? operation)
+    {
+        switch (operation)
+        {
+            case "W":
+            case "W*":
+                if (session.Path.Count >= 3)
+                    session.Commands.Add(new PdfClipCommand(session.Path.ToArray(), operation == "W*"));
+                session.Path.Clear();
+                session.PathClosed = false;
+                return true;
+            case "n":
+                session.Path.Clear();
+                session.PathClosed = false;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryApplyPathPaintOperator(InterpretSession session, string? operation)
+    {
+        switch (operation)
+        {
+            case "S":
+            case "s":
+                EmitPath(
+                    session.Commands, session.Path, session.PathClosed,
+                    fill: false, stroke: true, session.StrokeWidth, session.FillColor, session.StrokeColor);
+                session.Path.Clear();
+                session.PathClosed = false;
+                return true;
+            case "f":
+            case "F":
+            case "f*":
+                EmitPath(
+                    session.Commands, session.Path, session.PathClosed,
+                    fill: true, stroke: false, session.StrokeWidth, session.FillColor, session.StrokeColor);
+                session.Path.Clear();
+                session.PathClosed = false;
+                return true;
+            case "B":
+            case "b":
+            case "B*":
+            case "b*":
+                EmitPath(
+                    session.Commands, session.Path, session.PathClosed,
+                    fill: true, stroke: true, session.StrokeWidth, session.FillColor, session.StrokeColor);
+                session.Path.Clear();
+                session.PathClosed = false;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryApplyStrokeAndColorOperator(InterpretSession session, string? operation) =>
+        operation switch
+        {
+            "w" => TryApplyStrokeWidth(session),
+            "rg" => TryApplyRgbFill(session),
+            "RG" => TryApplyRgbStroke(session),
+            "g" => TryApplyGrayFill(session),
+            "G" => TryApplyGrayStroke(session),
+            "k" => TryApplyCmykFill(session),
+            "K" => TryApplyCmykStroke(session),
+            "gs" => true,
+            _ => false,
+        };
+
+    private static bool TryApplyStrokeWidth(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 1, out var width))
+            return false;
+        session.StrokeWidth = System.Math.Max(0.1, width[0]);
+        return true;
+    }
+
+    private static bool TryApplyRgbFill(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 3, out var fill))
+            return false;
+        session.FillColor = new PdfColor(fill[0], fill[1], fill[2]);
+        return true;
+    }
+
+    private static bool TryApplyRgbStroke(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 3, out var stroke))
+            return false;
+        session.StrokeColor = new PdfColor(stroke[0], stroke[1], stroke[2]);
+        return true;
+    }
+
+    private static bool TryApplyGrayFill(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 1, out var gray))
+            return false;
+        session.FillColor = new PdfColor(gray[0], gray[0], gray[0]);
+        return true;
+    }
+
+    private static bool TryApplyGrayStroke(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 1, out var grayStroke))
+            return false;
+        session.StrokeColor = new PdfColor(grayStroke[0], grayStroke[0], grayStroke[0]);
+        return true;
+    }
+
+    private static bool TryApplyCmykFill(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 4, out var fillCmyk))
+            return false;
+        session.FillColor = Cmyk(fillCmyk);
+        return true;
+    }
+
+    private static bool TryApplyCmykStroke(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 4, out var strokeCmyk))
+            return false;
+        session.StrokeColor = Cmyk(strokeCmyk);
+        return true;
+    }
+
+    private static bool TryApplyMarkedContentOperator(InterpretSession session, string? operation) =>
+        operation is "BMC" or "BDC" or "EMC" or "DP";
+
+    private static bool TryApplyTextOperator(InterpretSession session, string? operation)
+    {
+        switch (operation)
+        {
+            case "BT":
+                return ApplyTextBegin(session);
+            case "ET":
+                return true;
+            case "Tf":
+                return TryApplyTextFont(session);
+            case "Tm":
+                return TryApplyTextMatrix(session);
+            case "Td" or "TD":
+                return TryApplyTextMove(session, operation == "TD");
+            case "T*":
+                return ApplyTextLeadingReturn(session);
+            case "Tj" or "'":
+                ApplyShowText(session, operation == "'");
+                return true;
+            case "TJ":
+                ApplyShowTextArray(session);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool ApplyTextBegin(InterpretSession session)
+    {
+        session.TextMatrix = PdfMatrix.Identity;
+        session.TextLineMatrix = PdfMatrix.Identity;
+        session.Leading = 0;
+        return true;
+    }
+
+    private static bool TryApplyTextFont(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 1, out var typeSize))
+            return false;
+        session.FontSize = System.Math.Max(1, typeSize[0]);
+        if (session.Operands.FirstOrDefault() is PdfNameObject name)
+            session.FontName = name.Value;
+        return true;
+    }
+
+    private static bool TryApplyTextMatrix(InterpretSession session)
+    {
+        if (!TryNumbers(session.Operands, 6, out var textTransform))
+            return false;
+        session.TextMatrix = new PdfMatrix(
+            textTransform[0],
+            textTransform[1],
+            textTransform[2],
+            textTransform[3],
+            textTransform[4],
+            textTransform[5]);
+        session.TextLineMatrix = session.TextMatrix;
+        return true;
+    }
+
+    private static bool TryApplyTextMove(InterpretSession session, bool setLeading)
+    {
+        if (!TryNumbers(session.Operands, 2, out var textDelta))
+            return false;
+        if (setLeading)
+            session.Leading = -textDelta[1];
+        session.TextLineMatrix = session.TextLineMatrix.Multiply(
+            new PdfMatrix(1, 0, 0, 1, textDelta[0], textDelta[1]));
+        session.TextMatrix = session.TextLineMatrix;
+        return true;
+    }
+
+    private static bool ApplyTextLeadingReturn(InterpretSession session)
+    {
+        session.TextLineMatrix = session.TextLineMatrix.Multiply(
+            new PdfMatrix(1, 0, 0, 1, 0, -session.Leading));
+        session.TextMatrix = session.TextLineMatrix;
+        return true;
+    }
+
+    private static void ApplyShowText(InterpretSession session, bool newlineFirst)
+    {
+        if (newlineFirst)
+        {
+            session.TextLineMatrix = session.TextLineMatrix.Multiply(
+                new PdfMatrix(1, 0, 0, 1, 0, -session.Leading));
+            session.TextMatrix = session.TextLineMatrix;
+        }
+
+        if (session.Operands.LastOrDefault() is not PdfStringObject text)
+            return;
+
+        var font = ResolveFont(session.Document, session.Resources, session.FontName);
+        EmitText(
+            session.Commands, session.Ctm, session.TextMatrix, text,
+            session.FontSize, session.FillColor, session.FontName);
+        session.TextMatrix = AdvanceEncoded(session.TextMatrix, text.Bytes, session.FontSize, font);
+    }
+
+    private static bool ApplyShowTextArray(InterpretSession session)
+    {
+        if (session.Operands.LastOrDefault() is not PdfArrayObject textArray)
+            return false;
+
+        var font = ResolveFont(session.Document, session.Resources, session.FontName);
+        foreach (var item in textArray.Items)
+        {
+            if (item is PdfStringObject fragment)
+            {
+                EmitText(
+                    session.Commands, session.Ctm, session.TextMatrix, fragment,
+                    session.FontSize, session.FillColor, session.FontName);
+                session.TextMatrix = AdvanceEncoded(
+                    session.TextMatrix, fragment.Bytes, session.FontSize, font);
+            }
+            else if (item is PdfNumberObject adjust)
+            {
+                session.TextMatrix = session.TextMatrix.Multiply(
+                    new PdfMatrix(1, 0, 0, 1, -adjust.Value / 1000d * session.FontSize, 0));
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryApplyImageOperator(InterpretSession session, string? operation)
+    {
+        if (operation == "Do")
+        {
+            if (session.Operands.LastOrDefault() is PdfNameObject xobjectName
+                && InvokeXObject(
+                    xobjectName.Value,
+                    session.Document,
+                    session.Resources,
+                    session.Ctm,
+                    session.PageIndex,
+                    session.Commands,
+                    session.Diagnostics,
+                    session.Limits,
+                    session.FormDepth))
+            {
+                return true;
+            }
+
+            session.Diagnostics.Add(new PdfDiagnosticEntry(
+                PdfDiagnosticSeverity.Information,
+                "PDF031",
+                "An image/form XObject was skipped by the first raster backend.",
+                PageIndex: session.PageIndex));
+            return true;
+        }
+
+        if (operation != "BI")
+            return false;
+
+        if (session.Reader.TryReadInlineImage(out var inlineDictionary, out var inlineBytes))
+        {
+            var inlineStream = new PdfStreamObject(
+                NormalizeInlineImageDictionary(inlineDictionary),
+                inlineBytes);
+            if (TryCreateImage(
+                    session.Document,
+                    inlineStream,
+                    session.Ctm,
+                    session.PageIndex,
+                    session.Limits,
+                    out var inlineImage,
+                    out var inlineDiagnostic))
+            {
+                session.Commands.Add(inlineImage!);
+            }
+
+            if (inlineDiagnostic is not null)
+                session.Diagnostics.Add(inlineDiagnostic);
+        }
+
+        return true;
+    }
+
+    private static bool TryApplyUnsupportedOperator(InterpretSession session, string? operation)
+    {
+        if (operation is not null && operation is not "Do")
+        {
+            session.Diagnostics.Add(new PdfDiagnosticEntry(
+                PdfDiagnosticSeverity.Information,
+                "PDF032",
+                $"Unsupported content operator '{operation}'.",
+                PageIndex: session.PageIndex));
+        }
+
         return true;
     }
 
