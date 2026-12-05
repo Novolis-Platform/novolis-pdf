@@ -6,9 +6,9 @@ using Novolis.Pdf.Abstractions;
 namespace Novolis.Pdf.Parsing;
 
 /// <summary>Reads a PDF source into a bounded parsed object graph.</summary>
-public static partial class PdfParser
+public static class PdfParser
 {
-    private static readonly Regex ObjectHeaderRegex = ObjectHeader();
+    private static readonly Regex ObjectHeaderRegex = PdfParserRegex.ObjectHeader();
 
     /// <summary>Parses a PDF source.</summary>
     public static async ValueTask<PdfParsedDocument> ParseAsync(
