@@ -58,8 +58,8 @@ public static class PdfParser
                 if (int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
                     && int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var generation))
                 {
-                    objectOffsets[number] = new XrefEntry(
-                        XrefEntryKind.Offset,
+                    objectOffsets[number] = new PdfParserXref.XrefEntry(
+                        PdfParserXref.XrefEntryKind.Offset,
                         match.Index,
                         generation);
                 }
@@ -77,7 +77,7 @@ public static class PdfParser
             .ConfigureAwait(false);
 
         foreach (var (number, entry) in objectOffsets
-                     .Where(static item => item.Value.Kind == XrefEntryKind.Offset)
+                     .Where(static item => item.Value.Kind == PdfParserXref.XrefEntryKind.Offset)
                      .OrderBy(static item => item.Key))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -118,7 +118,7 @@ public static class PdfParser
             }
         }
 
-        ParseObjectStreams(
+        PdfParserXref.ParseObjectStreams(
             data,
             objectOffsets,
             objects,
