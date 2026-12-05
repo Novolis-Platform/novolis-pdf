@@ -39,28 +39,7 @@ public sealed class PdfNavigationExtractor
         var catalog = document.GetCatalog();
         var links = new List<PdfLink>();
         for (var pageIndex = 0; pageIndex < pages.Count; pageIndex++)
-        {
-            var page = new PdfPageNode(document, pages[pageIndex].Dictionary, pages[pageIndex].ObjectNumber);
-            foreach (var annotation in page.ResolveAnnotations())
-            {
-                if (!annotation.IsLink || annotation.Rectangle is not { } bounds)
-                    continue;
-
-                var destination = annotation.ResolveDestination();
-                var namedDestination = destination is PdfStringObject named
-                    ? named.GetText()
-                    : null;
-                if (namedDestination is not null)
-                    destination = catalog?.ResolveNamedDestination(namedDestination);
-                var targetPageIndex = ResolveTargetPageIndex(document, pages, catalog, destination);
-                links.Add(new PdfLink(
-                    pageIndex,
-                    bounds,
-                    annotation.ResolveUri(),
-                    targetPageIndex,
-                    namedDestination));
-            }
-        }
+            PdfNavigationPageLinks.AppendLinksFromPage(document, pages, catalog, pageIndex, links);
 
         return links;
     }
@@ -84,7 +63,7 @@ public sealed class PdfNavigationExtractor
             : null;
         if (namedDestination is not null)
             destination = catalog?.ResolveNamedDestination(namedDestination);
-        var pageIndex = ResolveTargetPageIndex(document, pages, catalog, destination);
+        var pageIndex = PdfNavigationTargets.ResolveTargetPageIndex(document, pages, catalog, destination);
         var children = new List<PdfOutlineItem>();
         var child = item.ResolveFirst();
         while (child is not null && children.Count < 10_000)
@@ -103,28 +82,4 @@ public sealed class PdfNavigationExtractor
             NamedDestination: namedDestination);
     }
 
-    private static int? ResolveTargetPageIndex(
-        PdfParsedDocument document,
-        IReadOnlyList<PdfResolvedPage> pages,
-        PdfCatalog? catalog,
-        PdfObject? destination)
-    {
-        var resolvedDestination = document.Resolve(destination);
-        if (resolvedDestination is PdfStringObject named)
-            resolvedDestination = catalog?.ResolveNamedDestination(named.GetText());
-        if (resolvedDestination is not PdfArrayObject array || array.Items.Count == 0)
-            return null;
-        var targetReference = array.Items[0] as PdfIndirectReference;
-        var target = document.ResolveDictionary(array.Items[0]);
-        if (target is null)
-            return null;
-        for (var index = 0; index < pages.Count; index++)
-        {
-            if (targetReference?.ObjectNumber == pages[index].ObjectNumber
-                || Equals(pages[index].Dictionary, target))
-                return index;
-        }
-
-        return null;
-    }
 }

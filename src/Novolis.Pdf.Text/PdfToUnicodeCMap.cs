@@ -68,20 +68,20 @@ internal static class PdfToUnicodeCMapParser
         var text = Encoding.ASCII.GetString(data);
         var mappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var codeLengths = new HashSet<int>();
-        foreach (Match block in PdfToUnicodeCMapRegex.CodeSpaceBlock().Matches(text))
+        foreach (Match block in PdfToUnicodeCMapRegex.CodeSpaceBlock.Matches(text))
             ReadCodeSpaceBlock(block.Groups["body"].Value, codeLengths);
 
-        foreach (Match block in PdfToUnicodeCMapRegex.BfCharBlock().Matches(text))
+        foreach (Match block in PdfToUnicodeCMapRegex.BfCharBlock.Matches(text))
             ReadBfCharBlock(block.Groups["body"].Value, mappings);
 
-        foreach (Match block in PdfToUnicodeCMapRegex.BfRangeBlock().Matches(text))
+        foreach (Match block in PdfToUnicodeCMapRegex.BfRangeBlock.Matches(text))
             ReadRangeBlock(block.Groups["body"].Value, mappings);
         return PdfToUnicodeCMap.Create(mappings, codeLengths);
     }
 
     private static void ReadCodeSpaceBlock(string body, ISet<int> codeLengths)
     {
-        var tokens = PdfToUnicodeCMapRegex.HexToken().Matches(body);
+        var tokens = PdfToUnicodeCMapRegex.HexToken.Matches(body);
         for (var index = 0; index + 1 < tokens.Count; index += 2)
         {
             var start = tokens[index].Value;
@@ -93,7 +93,7 @@ internal static class PdfToUnicodeCMapParser
 
     private static void ReadBfCharBlock(string body, IDictionary<string, string> mappings)
     {
-        foreach (Match match in PdfToUnicodeCMapRegex.HexPair().Matches(body))
+        foreach (Match match in PdfToUnicodeCMapRegex.HexPair.Matches(body))
         {
             var source = match.Groups["source"].Value;
             var destination = match.Groups["destination"].Value;
@@ -133,11 +133,12 @@ internal static class PdfToUnicodeCMapParser
             .Trim('[', ']')
             .Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var hexDigits = start.Trim('<', '>').Length;
-        for (var offset = 0; offset <= endValue - startValue && offset < values.Length; offset++)
-        {
-            var source = ToSourceKey(startValue + offset, hexDigits);
-            mappings[source] = PdfToUnicodeCMapCodec.DecodeDestination(values[offset]);
-        }
+        PdfToUnicodeCMapMappings.MergeArrayRange(
+            mappings,
+            startValue,
+            endValue,
+            hexDigits,
+            values);
     }
 
     private static void ApplyScalarRange(
@@ -148,11 +149,12 @@ internal static class PdfToUnicodeCMapParser
         int destinationValue)
     {
         var hexDigits = start.Trim('<', '>').Length;
-        for (var offset = 0; offset <= endValue - startValue; offset++)
-        {
-            var source = ToSourceKey(startValue + offset, hexDigits);
-            mappings[source] = PdfToUnicodeCMapCodec.DecodeCodePoint(destinationValue + offset);
-        }
+        PdfToUnicodeCMapMappings.MergeScalarRange(
+            mappings,
+            startValue,
+            endValue,
+            hexDigits,
+            destinationValue);
     }
 
     private static bool TryHexInteger(string value, out int result)
@@ -224,6 +226,40 @@ internal static class PdfToUnicodeCMapTokenizer
             tokens.Add(builder.ToString());
         return tokens;
     }
+}
+
+internal static class PdfToUnicodeCMapMappings
+{
+    public static void MergeArrayRange(
+        IDictionary<string, string> mappings,
+        int startValue,
+        int endValue,
+        int hexDigits,
+        string[] values)
+    {
+        for (var offset = 0; offset <= endValue - startValue && offset < values.Length; offset++)
+            mappings[ToSourceKey(startValue + offset, hexDigits)] =
+                PdfToUnicodeCMapCodec.DecodeDestination(values[offset]);
+    }
+
+    public static void MergeScalarRange(
+        IDictionary<string, string> mappings,
+        int startValue,
+        int endValue,
+        int hexDigits,
+        int destinationValue)
+    {
+        for (var offset = 0; offset <= endValue - startValue; offset++)
+        {
+            mappings[ToSourceKey(startValue + offset, hexDigits)] =
+                PdfToUnicodeCMapCodec.DecodeCodePoint(destinationValue + offset);
+        }
+    }
+
+    private static string ToSourceKey(int value, int hexDigitCount) =>
+        value.ToString(
+            $"X{System.Math.Max(2, hexDigitCount)}",
+            System.Globalization.CultureInfo.InvariantCulture);
 }
 
 internal static class PdfToUnicodeCMapCodec

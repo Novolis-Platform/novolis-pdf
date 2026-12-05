@@ -29,7 +29,7 @@ public static class PdfStreamDecoder
                 PdfStreamFilter.AsciiHexDecode => DecodeAsciiHex(data),
                 PdfStreamFilter.Ascii85Decode => DecodeAscii85(data),
                 PdfStreamFilter.RunLengthDecode => DecodeRunLength(data, limits.MaximumStreamBytes),
-                PdfStreamFilter.LzwDecode => DecodeLzw(
+                PdfStreamFilter.LzwDecode => PdfLzwFilterDecoder.Decode(
                     data,
                     filters[index].Parameters,
                     limits.MaximumStreamBytes),
@@ -238,73 +238,6 @@ public static class PdfStreamDecoder
         return output.ToArray();
     }
 
-    private static byte[] DecodeLzw(
-        byte[] data,
-        PdfDictionaryObject? parameters,
-        long maximumBytes)
-    {
-        var earlyChange = parameters?.TryGetInteger(PdfNames.EarlyChange, out var earlyValue) == true
-            ? earlyValue
-            : 1;
-        if (earlyChange is not (0 or 1))
-            throw new InvalidDataException("LZW EarlyChange must be 0 or 1.");
-
-        const int clearCode = 256;
-        const int endCode = 257;
-        var dictionary = new byte[4096][];
-        var codeSize = 9;
-        var nextCode = 258;
-        byte[]? previous = null;
-        var output = new List<byte>();
-        var reader = new LzwBitReader(data);
-        while (reader.TryRead(codeSize, out var code))
-        {
-            if (code == clearCode)
-            {
-                codeSize = 9;
-                nextCode = 258;
-                previous = null;
-                continue;
-            }
-
-            if (code == endCode)
-                break;
-
-            byte[] entry;
-            if (code < 256)
-            {
-                entry = [(byte)code];
-            }
-            else if (code >= 258 && code < nextCode && dictionary[code] is { } known)
-            {
-                entry = known;
-            }
-            else if (code == nextCode && previous is { Length: > 0 })
-            {
-                entry = previous.Concat([previous[0]]).ToArray();
-            }
-            else
-            {
-                throw new InvalidDataException("LZW stream referenced an invalid code.");
-            }
-
-            if ((long)output.Count + entry.Length > maximumBytes)
-                throw DecodedLimit(maximumBytes);
-            output.AddRange(entry);
-
-            if (previous is { Length: > 0 } && nextCode < dictionary.Length)
-            {
-                dictionary[nextCode++] = previous.Concat([entry[0]]).ToArray();
-                if (codeSize < 12 && nextCode + earlyChange >= (1 << codeSize))
-                    codeSize++;
-            }
-
-            previous = entry;
-        }
-
-        return output.ToArray();
-    }
-
     private static int HexValue(byte value) => value switch
     {
         >= (byte)'0' and <= (byte)'9' => value - '0',
@@ -335,53 +268,14 @@ public static class PdfStreamDecoder
 
         var rowBytes = checked((columns * colors * bits + 7) / 8);
         if (predictor is >= 10 and <= 15)
-            return DecodePngPredictor(data, rowBytes, Math.Max(1, (colors * bits + 7) / 8), maximumBytes);
+            return PdfPngPredictorDecoder.Decode(
+                data,
+                rowBytes,
+                Math.Max(1, (colors * bits + 7) / 8),
+                maximumBytes);
         if (predictor == 2 && bits == 8)
             return DecodeTiffPredictor(data, rowBytes, Math.Max(1, colors), maximumBytes);
         return data;
-    }
-
-    private static byte[] DecodePngPredictor(
-        byte[] data,
-        int rowBytes,
-        int bytesPerPixel,
-        long maximumBytes)
-    {
-        var encodedRowBytes = checked(rowBytes + 1);
-        if (data.Length % encodedRowBytes != 0)
-            throw new InvalidDataException("PNG predictor data does not contain complete rows.");
-        var output = new byte[data.Length - data.Length / encodedRowBytes];
-        var previous = new byte[rowBytes];
-        var source = 0;
-        var target = 0;
-        while (source < data.Length)
-        {
-            var filter = data[source++];
-            var row = data.AsSpan(source, rowBytes);
-            source += rowBytes;
-            var decoded = output.AsSpan(target, rowBytes);
-            for (var index = 0; index < rowBytes; index++)
-            {
-                var left = index >= bytesPerPixel ? decoded[index - bytesPerPixel] : (byte)0;
-                var up = previous[index];
-                var upLeft = index >= bytesPerPixel ? previous[index - bytesPerPixel] : (byte)0;
-                decoded[index] = filter switch
-                {
-                    0 => row[index],
-                    1 => unchecked((byte)(row[index] + left)),
-                    2 => unchecked((byte)(row[index] + up)),
-                    3 => unchecked((byte)(row[index] + ((left + up) / 2))),
-                    4 => unchecked((byte)(row[index] + Paeth(left, up, upLeft))),
-                    _ => throw new InvalidDataException($"Unsupported PNG predictor row {filter}."),
-                };
-            }
-            decoded.CopyTo(previous);
-            target += rowBytes;
-        }
-
-        if (output.LongLength > maximumBytes)
-            throw DecodedLimit(maximumBytes);
-        return output;
     }
 
     private static byte[] DecodeTiffPredictor(
@@ -404,18 +298,7 @@ public static class PdfStreamDecoder
         return output;
     }
 
-    private static int Paeth(int left, int up, int upLeft)
-    {
-        var estimate = left + up - upLeft;
-        var leftDistance = Math.Abs(estimate - left);
-        var upDistance = Math.Abs(estimate - up);
-        var upLeftDistance = Math.Abs(estimate - upLeft);
-        return leftDistance <= upDistance && leftDistance <= upLeftDistance
-            ? left
-            : upDistance <= upLeftDistance ? up : upLeft;
-    }
-
-    private static PdfReaderException DecodedLimit(long maximumBytes) =>
+    internal static PdfReaderException DecodedLimit(long maximumBytes) =>
         new(
             new PdfDiagnosticEntry(
                 PdfDiagnosticSeverity.Error,
@@ -427,31 +310,4 @@ public static class PdfStreamDecoder
         PdfStreamFilter Filter,
         PdfDictionaryObject? Parameters);
 
-    private sealed class LzwBitReader
-    {
-        private readonly byte[] _data;
-        private int _bitPosition;
-
-        public LzwBitReader(byte[] data) => _data = data;
-
-        public bool TryRead(int bitCount, out int value)
-        {
-            if (_bitPosition + bitCount > _data.Length * 8)
-            {
-                value = 0;
-                return false;
-            }
-
-            value = 0;
-            for (var index = 0; index < bitCount; index++)
-            {
-                var byteIndex = _bitPosition / 8;
-                var bitIndex = 7 - (_bitPosition % 8);
-                value = (value << 1) | ((_data[byteIndex] >> bitIndex) & 1);
-                _bitPosition++;
-            }
-
-            return true;
-        }
-    }
 }

@@ -2,30 +2,25 @@ using System.Text.RegularExpressions;
 
 namespace Novolis.Pdf.Text;
 
-internal static partial class PdfToUnicodeCMapRegex
+internal static class PdfToUnicodeCMapRegex
 {
-    [GeneratedRegex(
+    internal static readonly Regex BfCharBlock = new(
         @"(?is)beginbfchar(?<body>.*?)endbfchar",
-        RegexOptions.CultureInvariant)]
-    public static partial Regex BfCharBlock();
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    [GeneratedRegex(
+    internal static readonly Regex BfRangeBlock = new(
         @"(?is)beginbfrange(?<body>.*?)endbfrange",
-        RegexOptions.CultureInvariant)]
-    public static partial Regex BfRangeBlock();
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    [GeneratedRegex(
+    internal static readonly Regex HexPair = new(
         @"<(?<source>[0-9A-Fa-f]+)>\s*<(?<destination>[0-9A-Fa-f]+)>",
-        RegexOptions.CultureInvariant)]
-    public static partial Regex HexPair();
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    [GeneratedRegex(
+    internal static readonly Regex CodeSpaceBlock = new(
         @"(?is)begincodespacerange(?<body>.*?)endcodespacerange",
-        RegexOptions.CultureInvariant)]
-    public static partial Regex CodeSpaceBlock();
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    [GeneratedRegex(
+    internal static readonly Regex HexToken = new(
         @"<(?<value>[0-9A-Fa-f]+)>",
-        RegexOptions.CultureInvariant)]
-    public static partial Regex HexToken();
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }
